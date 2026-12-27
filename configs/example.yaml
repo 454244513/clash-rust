@@ -1,0 +1,13 @@
+mode: rule
+log-level: info
+bind-address: "127.0.0.1"
+socks-port: 7890
+port: 7891
+dial-timeout-ms: 10000
+handshake-timeout-ms: 10000
+max-connections: 1024
+proxies: []
+rules:
+  - "DOMAIN-SUFFIX,localhost,DIRECT"
+  - "IP-CIDR,127.0.0.0/8,DIRECT,no-resolve"
+  - "MATCH,DIRECT"
