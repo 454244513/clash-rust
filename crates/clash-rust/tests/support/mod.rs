@@ -1,8 +1,10 @@
 #![allow(dead_code)]
 
+use std::collections::HashSet;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 use clash_rust_core::{Config, LogLevel, Mode};
@@ -29,24 +31,41 @@ pub fn config_with_ports(socks_port: u16, port: u16) -> Config {
     }
 }
 
+fn reserved_test_ports() -> &'static Mutex<HashSet<u16>> {
+    static RESERVED: OnceLock<Mutex<HashSet<u16>>> = OnceLock::new();
+    RESERVED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Returns ports the OS assigned to fresh, now-closed listeners.
+///
+/// The caller must bind these numbers itself later. Parallel tests in one
+/// process therefore must never be handed the same ephemeral port twice.
+fn allocate_free_ports(count: usize) -> Vec<u16> {
+    let mut ports = Vec::with_capacity(count);
+    while ports.len() < count {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind ephemeral port");
+        let port = listener
+            .local_addr()
+            .expect("read ephemeral address")
+            .port();
+        drop(listener);
+        let mut reserved = reserved_test_ports()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if reserved.insert(port) {
+            ports.push(port);
+        }
+    }
+    ports
+}
+
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0))
-        .expect("bind ephemeral port")
-        .local_addr()
-        .expect("read ephemeral address")
-        .port()
+    allocate_free_ports(1)[0]
 }
 
 pub fn free_ports() -> (u16, u16) {
-    loop {
-        let first = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind first port");
-        let second = std::net::TcpListener::bind(("127.0.0.1", 0)).expect("bind second port");
-        let socks = first.local_addr().expect("first address").port();
-        let http = second.local_addr().expect("second address").port();
-        if socks != http {
-            return (socks, http);
-        }
-    }
+    let ports = allocate_free_ports(2);
+    (ports[0], ports[1])
 }
 
 pub fn simple_config_yaml(
